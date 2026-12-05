@@ -1018,7 +1018,16 @@
               if (!cur || rec.t > lsTs + 1000) {
                 try { var arr = JSON.parse(rec.v); if (!Array.isArray(arr)) return; } catch (e) { return; }
                 memStore[k] = rec.v;
-                if (canUseLS) { try { localStorage.setItem(k, rec.v); } catch (e) {} }
+                forceMem[k] = true;
+                if (canUseLS) {
+                  try {
+                    localStorage.setItem(k, rec.v);
+                    localStorage.setItem(LS_RECIPES_TS, String(rec.t));
+                    delete forceMem[k];
+                  } catch (e) {
+                    try { localStorage.removeItem(k); } catch (e2) {}
+                  }
+                }
               }
             } else if (!cur) {
               setStore(k, rec.v);
@@ -1028,7 +1037,9 @@
         return Promise.race([work, timeout]).catch(function () {});
       }
 
+      var forceMem = {};
       function getStore(k) {
+        if (forceMem[k]) return memStore[k];
         if (canUseLS) {
           try { return localStorage.getItem(k); } catch (e) {}
         }
@@ -1107,14 +1118,25 @@
         var json = JSON.stringify(state.recipes);
         memStore[LS_RECIPES] = json;
         if (canUseLS) {
-          try {
+          var tryWrite = function () {
             localStorage.setItem(LS_RECIPES, json);
             localStorage.setItem(LS_RECIPES_TS, String(Date.now()));
-          } catch (e) { ok = false; }
+          };
+          try { tryWrite(); delete forceMem[LS_RECIPES]; } catch (e) {
+            /* Місця немає: звільняємо кеш фото й пробуємо ще раз */
+            try { localStorage.removeItem(LS_PHOTO_CACHE); state.photoCache = {}; tryWrite(); delete forceMem[LS_RECIPES]; } catch (e2) {
+              ok = false;
+              /* Стару (застарілу) копію прибираємо, щоб вона не затьмарила нові дані з IndexedDB */
+              try { localStorage.removeItem(LS_RECIPES); } catch (e3) {}
+              forceMem[LS_RECIPES] = true;
+            }
+          }
         }
-        document.getElementById('backupStat').textContent = 'Збережено рецептів: ' + state.recipes.length;
+        var stat = document.getElementById('backupStat');
+        stat.textContent = 'Збережено рецептів: ' + state.recipes.length;
         /* Друга копія в IndexedDB: якщо localStorage переповнений, дані все одно збережуться */
         idbSet(LS_RECIPES, json).then(function (saved) {
+          if (saved) stat.textContent = 'Збережено рецептів: ' + state.recipes.length + ' ✅';
           if (!ok && !saved) toast('⚠️ Немає місця для збереження. Зменште фото або зробіть резервну копію в ⚙️', 'err');
         });
         return ok;
